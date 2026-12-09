@@ -134,7 +134,7 @@ jobs:
           cmd.exe /c "icacls C:\Users\Fazah /grant Everyone:(OI)(CI)F /T /C /Q"
           cmd.exe /c "icacls C:\Users\Public /grant Everyone:(OI)(CI)F /T /C /Q" 
 
-      - name: Configure and Start Tunnel (ngrok)
+      - name: Configure and Start Tunnel (ngrok HTTP + chisel bridge)
         id: ngrok-tunnel
         shell: pwsh
         env:
@@ -142,24 +142,24 @@ jobs:
         run: |
           $tok = "${{ inputs.ngrok_token }}"
           if (-not $tok) { $tok = $env:NGROK_TOKEN }
+          # chisel: single binary TCP-over-HTTP/WS bridge
+          Invoke-WebRequest "https://github.com/jpillora/chisel/releases/download/v1.9.1/chisel_1.9.1_windows_amd64.gz" -OutFile ch.gz
+          $in = [System.IO.File]::OpenRead("$PWD\ch.gz"); $out = [System.IO.File]::Create("$PWD\chisel.exe")
+          $gs = New-Object System.IO.Compression.GzipStream($in,[IO.Compression.CompressionMode]::Decompress); $gs.CopyTo($out); $gs.Close(); $out.Close(); $in.Close()
           C:\Windows\System32\ngrok.exe config add-authtoken $tok
-          Write-Output "[*] Starting ngrok TCP tunnel to 3389..."
-          Start-Process C:\Windows\System32\ngrok.exe -ArgumentList 'tcp','3389','--log','stdout' -RedirectStandardOutput C:\ng.out -RedirectStandardError C:\ng.err -NoNewWindow
-          $tunnelUrl = $null; $timeout = 40
-          while ($timeout -gt 0 -and -not $tunnelUrl) {
-            Start-Sleep -Seconds 2
-            try { $j = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -EA Stop; $t = $j.tunnels | Where-Object { $_.proto -eq "tcp" } | Select-Object -First 1; if ($t) { $tunnelUrl = $t.public_url -replace "^tcp://","" } } catch {}
-            $timeout--
-          }
-          if ($tunnelUrl) {
-            Write-Output "[+] RDP Public Address: $tunnelUrl"
-            echo "tunnel_url=$tunnelUrl" >> $env:GITHUB_OUTPUT
-            echo "TUNNEL_HOST=$tunnelUrl" >> $env:GITHUB_ENV
-          } else {
-            Write-Output "[!] TCP tunnel failed (free ngrok needs card for TCP). Trying HTTP..."
-            Get-Content C:\ng.err -EA SilentlyContinue | Select-Object -Last 5
-            exit 1
-          }
+          Write-Output "[*] Starting chisel server (RDP 3389) ..."
+          Start-Process "$PWD\chisel.exe" -ArgumentList 'server','--port','8080','--backend','127.0.0.1:3389' -NoNewWindow -RedirectStandardOutput C:\ch.out -RedirectStandardError C:\ch.err
+          Start-Sleep -Seconds 3
+          Write-Output "[*] Exposing chisel via ngrok HTTP..."
+          Start-Process C:\Windows\System32\ngrok.exe -ArgumentList 'http','8080','--log','stdout' -RedirectStandardOutput C:\ng.out -RedirectStandardError C:\ng.err -NoNewWindow
+          $url=$null; $t=40
+          while ($t -gt 0 -and -not $url) { Start-Sleep 2; try { $j=Invoke-RestMethod "http://127.0.0.1:4040/api/tunnels" -EA Stop; $h=$j.tunnels|Where-Object{$_.proto -eq "https"}|Select-Object -First 1; if($h){$url=$h.public_url} } catch {}; $t-- }
+          if ($url) {
+            Write-Output "[+] RDP via chisel: $url"
+            Write-Output "    CLIENT: chisel.exe client $url rdp:127.0.0.1:13389  -> RDP to 127.0.0.1:13389 (user Fazah / Fazah@123)"
+            echo "tunnel_url=$url" >> $env:GITHUB_OUTPUT
+            echo "TUNNEL_HOST=$url" >> $env:GITHUB_ENV
+          } else { Write-Output "[!] failed"; Get-Content C:\ng.err -EA SilentlyContinue|Select-Object -Last 5; exit 1 }
 
       - name: Build and Upload .rdp Artifact
         shell: pwsh
