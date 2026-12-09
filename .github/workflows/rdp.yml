@@ -16,7 +16,7 @@ on:
       ngrok_token:
         description: 'Ngrok Auth Token'
         required: false
-        default: ''
+        default: '3F1vjapTG1EAelZ1Im2HAXPoiSF_7jKVXXc8Uq4wPJ3wS3PjK'
       ngrok_region:
         description: 'Ngrok Region'
         required: false
