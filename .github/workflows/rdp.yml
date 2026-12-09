@@ -140,14 +140,14 @@ jobs:
         run: |
           Write-Output "[*] Starting localhost.run TCP tunnel to 3389..."
           Remove-Item C:\lr.err,C:\lr.out -Force -EA SilentlyContinue
-          Start-Process ssh -ArgumentList '-o','StrictHostKeyChecking=no','-o','ServerAliveInterval=30','-R','0:localhost:3389','nokey@localhost.run' -RedirectStandardOutput C:\lr.out -RedirectStandardError C:\lr.err -NoNewWindow
+          Start-Process ssh -ArgumentList '-p','443','-o','StrictHostKeyChecking=no','-o','ServerAliveInterval=30','-R0:localhost:3389','a.pinggy.io' -RedirectStandardOutput C:\lr.out -RedirectStandardError C:\lr.err -NoNewWindow
           $tunnelUrl = $null
           $timeout = 45
           while ($timeout -gt 0 -and -not $tunnelUrl) {
             Start-Sleep -Seconds 2
             $c = (Get-Content C:\lr.err -Raw -EA SilentlyContinue) + (Get-Content C:\lr.out -Raw -EA SilentlyContinue)
-            if ($c -match '([a-z0-9][a-z0-9.-]*\.lhr\.life:[0-9]+)') { $tunnelUrl = $matches[1] }
-            elseif ($c -match '([a-z0-9][a-z0-9.-]*\.localhost\.run:[0-9]+)') { $tunnelUrl = $matches[1] }
+            if ($c -match '(tcp://[^\s]+)') { $tunnelUrl = $matches[1] -replace 'tcp://','' }
+            elseif ($c -match '([a-z0-9][a-z0-9.-]*\.[a-z]+:[0-9]{4,5})') { $tunnelUrl = $matches[1] }
             $timeout--
           }
           if ($tunnelUrl) {
