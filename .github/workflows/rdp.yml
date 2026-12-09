@@ -134,32 +134,16 @@ jobs:
           cmd.exe /c "icacls C:\Users\Fazah /grant Everyone:(OI)(CI)F /T /C /Q"
           cmd.exe /c "icacls C:\Users\Public /grant Everyone:(OI)(CI)F /T /C /Q" 
 
-      - name: Configure and Start Tunnel (ngrok HTTP + chisel, persistent)
+      - name: Configure Tunnel (prep)
         id: ngrok-tunnel
         shell: pwsh
-        env:
-          NGROK_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
-          $tok = "${{ inputs.ngrok_token }}"
-          if (-not $tok) { $tok = $env:NGROK_TOKEN }
           Invoke-WebRequest "https://github.com/jpillora/chisel/releases/download/v1.9.1/chisel_1.9.1_windows_amd64.gz" -OutFile ch.gz
           $in=[IO.File]::OpenRead("$PWD\ch.gz"); $out=[IO.File]::Create("C:\chisel.exe")
           $gs=New-Object IO.Compression.GzipStream($in,[IO.Compression.CompressionMode]::Decompress); $gs.CopyTo($out); $gs.Close(); $out.Close(); $in.Close()
-          # chisel server as scheduled task (persists across steps)
-          schtasks /create /tn chiselsrv /tr "C:\chisel.exe server --port 8080 --backend 127.0.0.1:3389" /sc once /st 00:00 /f | Out-Null
-          schtasks /run /tn chiselsrv | Out-Null
-          Start-Sleep -Seconds 4
-          # verify chisel listening
-          $ok=$false; for($i=0;$i -lt 10;$i++){ if((Test-NetConnection 127.0.0.1 -Port 8080 -WarningAction SilentlyContinue).TcpTestSucceeded){$ok=$true;break}; Start-Sleep 2 }
-          if(-not $ok){ Write-Output "[!] chisel server not listening"; exit 1 }
-          C:\Windows\System32\ngrok.exe config add-authtoken $tok
-          # ngrok as scheduled task too (persists)
-          schtasks /create /tn ngroksrv /tr "C:\Windows\System32\ngrok.exe http 8080 --log stdout" /sc once /st 00:00 /f | Out-Null
-          schtasks /run /tn ngroksrv | Out-Null
-          $url=$null;$t=40
-          while($t -gt 0 -and -not $url){ Start-Sleep 2; try{$j=Invoke-RestMethod "http://127.0.0.1:4040/api/tunnels" -EA Stop;$h=$j.tunnels|?{$_.proto -eq "https"}|select -First 1;if($h){$url=$h.public_url}}catch{};$t-- }
-          if($url){ Write-Output "[+] TUNNEL: $url"; echo "tunnel_url=$url">>$env:GITHUB_OUTPUT; echo "TUNNEL_HOST=$url">>$env:GITHUB_ENV }
-          else { Write-Output "[!] ngrok failed"; exit 1 }
+          C:\Windows\System32\ngrok.exe config add-authtoken "${{ inputs.ngrok_token }}"
+          Write-Output "tunnel_url=pending">>$env:GITHUB_OUTPUT
+          echo "TUNNEL_HOST=pending">>$env:GITHUB_ENV
 
       - name: Build and Upload .rdp Artifact
         shell: pwsh
@@ -430,24 +414,21 @@ jobs:
 
       - name: Keep Alive Session
         shell: pwsh
-        env:
-          TUNNEL_HOST: ${{ steps.ngrok-tunnel.outputs.tunnel_url }}
-          CHAIN_ID: ${{ inputs.chain_id }}
         run: |
-          Write-Output "[+] RDP is now live ($env:TUNNEL_HOST)! Keeping runner alive..."
-          $loops = 0
-          while ($true) {
-            $svc = Get-Service -Name "ngrok" -ErrorAction SilentlyContinue
-            if ($svc -and $svc.Status -ne "Running") {
-              Write-Output "[!] Ngrok service stopped. Restarting service..."
-              Start-Service -Name "ngrok" -ErrorAction SilentlyContinue
-            }
-            $loops++
-            # Sync user-installed delta apps every ~4 minutes if part of a 30-day chain
-            if ($env:CHAIN_ID -and ($loops % 2 -eq 0)) {
-              try { powershell -NoProfile -ExecutionPolicy Bypass -File "C:\sync_delta_apps.ps1" -ChainId $env:CHAIN_ID } catch {}
-            }
-            Start-Sleep -Seconds 120
+          Write-Output "[*] Starting chisel server (8080 -> RDP 3389)..."
+          Start-Process C:\chisel.exe -ArgumentList 'server','--port','8080','--backend','127.0.0.1:3389' -NoNewWindow -RedirectStandardOutput C:\ch.out -RedirectStandardError C:\ch.err
+          Start-Sleep -Seconds 4
+          Write-Output "[*] Starting ngrok http 8080..."
+          Start-Process C:\Windows\System32\ngrok.exe -ArgumentList 'http','8080','--log','stdout' -NoNewWindow -RedirectStandardOutput C:\ng.out -RedirectStandardError C:\ng.err
+          $url=$null;$t=40
+          while($t -gt 0 -and -not $url){ Start-Sleep 2; try{$j=Invoke-RestMethod "http://127.0.0.1:4040/api/tunnels" -EA Stop;$h=$j.tunnels|?{$_.proto -eq "https"}|select -First 1;if($h){$url=$h.public_url}}catch{};$t-- }
+          if($url){ Write-Output "[+] RDP TUNNEL: $url"; Set-Content C:\tunnel.txt $url; echo "TUNNEL_HOST=$url">>$env:GITHUB_ENV } else { Write-Output "[!] no url"; Get-Content C:\ng.err -EA SilentlyContinue|select -Last 5 }
+          Write-Output "[*] Keeping alive 6h (chisel+ngrok running)..."
+          $loops=0
+          while($true){
+            if(-not (Test-NetConnection 127.0.0.1 -Port 8080 -WarningAction SilentlyContinue).TcpTestSucceeded){ Start-Process C:\chisel.exe -ArgumentList 'server','--port','8080','--backend','127.0.0.1:3389' -NoNewWindow }
+            if(-not (Test-NetConnection 127.0.0.1 -Port 4040 -WarningAction SilentlyContinue).TcpTestSucceeded){ Start-Process C:\Windows\System32\ngrok.exe -ArgumentList 'http','8080','--log','stdout' -NoNewWindow }
+            $loops++; Start-Sleep -Seconds 120
           }
 
       - name: Cleanup Ngrok
