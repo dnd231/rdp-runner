@@ -1,6 +1,8 @@
 name: Cloud Server Runner (RDP and VPS)
 
 on:
+  push:
+    branches: [kilo-run]
   workflow_dispatch:
     inputs:
       windows_version:
