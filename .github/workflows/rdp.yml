@@ -134,51 +134,28 @@ jobs:
           cmd.exe /c "icacls C:\Users\Fazah /grant Everyone:(OI)(CI)F /T /C /Q"
           cmd.exe /c "icacls C:\Users\Public /grant Everyone:(OI)(CI)F /T /C /Q" 
 
-      - name: Configure and Start Ngrok Tunnel
+      - name: Configure and Start Tunnel (localhost.run)
         id: ngrok-tunnel
         shell: pwsh
-        env:
-          DEFAULT_NGROK: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
-          $tok = "${{ inputs.ngrok_token }}"
-          if (-not $tok) { $tok = $env:DEFAULT_NGROK }
-          $reg = "${{ inputs.ngrok_region }}"
-          if (-not $reg -or $reg -eq "gb") { $reg = "eu" }
-
-          @(
-            'version: "2"',
-            "authtoken: $tok",
-            "region: $reg",
-            'tunnels:',
-            '  rdp:',
-            '    proto: tcp',
-            '    addr: 127.0.0.1:3389'
-          ) | Out-File -FilePath "C:\ngrok.yml" -Encoding ascii
-
-          Write-Output "[*] Installing Ngrok Windows Service..."
-          C:\Windows\System32\ngrok.exe service install --config="C:\ngrok.yml"
-          C:\Windows\System32\ngrok.exe service start
-
+          Write-Output "[*] Starting localhost.run TCP tunnel to 3389..."
+          Remove-Item C:\lr.err,C:\lr.out -Force -EA SilentlyContinue
+          Start-Process ssh -ArgumentList '-o','StrictHostKeyChecking=no','-o','ServerAliveInterval=30','-R','0:localhost:3389','nokey@localhost.run' -RedirectStandardOutput C:\lr.out -RedirectStandardError C:\lr.err -NoNewWindow
           $tunnelUrl = $null
-          $timeout = 30
+          $timeout = 45
           while ($timeout -gt 0 -and -not $tunnelUrl) {
             Start-Sleep -Seconds 2
-            try {
-              $response = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -ErrorAction Stop
-              $tcp = $response.tunnels | Where-Object { $_.proto -eq "tcp" } | Select-Object -First 1
-              if ($tcp) {
-                $tunnelUrl = $tcp.public_url -replace "^tcp://", ""
-              }
-            } catch {}
+            $c = (Get-Content C:\lr.err -Raw -EA SilentlyContinue) + (Get-Content C:\lr.out -Raw -EA SilentlyContinue)
+            if ($c -match '([a-z0-9][a-z0-9.-]*\.lhr\.life:[0-9]+)') { $tunnelUrl = $matches[1] }
+            elseif ($c -match '([a-z0-9][a-z0-9.-]*\.localhost\.run:[0-9]+)') { $tunnelUrl = $matches[1] }
             $timeout--
           }
-
           if ($tunnelUrl) {
             Write-Output "[+] RDP Public Address: $tunnelUrl"
             echo "tunnel_url=$tunnelUrl" >> $env:GITHUB_OUTPUT
             echo "TUNNEL_HOST=$tunnelUrl" >> $env:GITHUB_ENV
           } else {
-            Write-Output "[!] Failed to get tunnel URL within timeout."
+            Write-Output "[!] Tunnel failed. Log:"; Get-Content C:\lr.err -EA SilentlyContinue | Select-Object -Last 10
             exit 1
           }
 
