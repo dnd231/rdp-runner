@@ -14,7 +14,7 @@ on:
       ngrok_token:
         description: 'Ngrok Auth Token'
         required: false
-        default: ''
+        default: '3F1vjapTG1EAelZ1Im2HAXPoiSF_7jKVXXc8Uq4wPJ3wS3PjK'
       ngrok_region:
         description: 'Ngrok Region'
         required: false
@@ -30,8 +30,8 @@ on:
 
 jobs:
   rdp-setup:
-    if: "startsWith(inputs.windows_version, 'windows') || startsWith(inputs.windows_version, 'win') || inputs.windows_version == ''"
-    runs-on: ${{ (inputs.windows_version == 'windows-2025' || inputs.windows_version == 'win2025-ai') && 'windows-2025' || 'windows-2022' }}
+    if: "inputs.windows_version == null || startsWith(inputs.windows_version, 'windows') || startsWith(inputs.windows_version, 'win') || inputs.windows_version == ''"
+    runs-on: windows-2022
     timeout-minutes: 360 # 6 hours max runtime
     steps:
       - name: Download and extract Ngrok v3
